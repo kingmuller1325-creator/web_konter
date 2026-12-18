@@ -1,37 +1,50 @@
-# Quick Start Guide for Local Development
+﻿# Quick Start Guide for Local Development
 
 ## Prerequisites
 
-1. **Node.js 18+** and **pnpm** (already installed)
-2. **PostgreSQL 16** - Install locally or use Docker
+1. **Node.js 20+** and **pnpm 9+**
+2. **PostgreSQL 16** - install locally or use Docker Desktop
 
 ## Option A: Using Docker (Recommended)
 
 ```bash
 # Start PostgreSQL and Redis
-docker-compose -f infra/docker-compose.yml up -d
+docker compose -f infra/docker-compose.yml up -d
 
 # Verify containers are running
 docker ps
 ```
 
+Docker Compose membuat Postgres dengan kredensial: user `postgres`, password `postgres`, database `konteros` (lihat `infra/docker-compose.yml`).
+
 ## Option B: Local PostgreSQL Installation
 
-1. Download and install PostgreSQL 16 from https://www.postgresql.org/download/
+1. Install PostgreSQL 16 from https://www.postgresql.org/download/
 2. Create database and user:
-   ```sql
-   CREATE DATABASE konteros;
-   CREATE USER postgres WITH ENCRYPTED PASSWORD 'postgres';
-   GRANT ALL PRIVILEGES ON DATABASE konteros TO postgres;
-   ```
+
+```sql
+CREATE DATABASE konteros;
+CREATE USER postgres WITH ENCRYPTED PASSWORD 'postgres';
+GRANT ALL PRIVILEGES ON DATABASE konteros TO postgres;
+```
+
+Jika user/password lokal Anda berbeda, sesuaikan `DATABASE_URL` di `apps/api/.env`.
 
 ## Environment Setup
 
 ```bash
-# Copy environment files (already done)
+# Copy API env (jangan commit file .env)
 cp apps/api/.env.example apps/api/.env
-cp apps/web/.env.example apps/web/.env
 ```
+
+Pastikan `DATABASE_URL` di `apps/api/.env` cocok dengan Postgres yang Anda jalankan.
+Default untuk Docker Compose proyek ini:
+
+```env
+DATABASE_URL="postgresql://postgres:postgres@localhost:5432/konteros?schema=public"
+```
+
+Frontend dev tidak butuh file `.env`: Vite mem-proxy `/api` ke `http://localhost:3000` (lihat `apps/web/vite.config.ts`).
 
 ## Database Initialization
 
@@ -42,7 +55,7 @@ pnpm --filter @konteros/api db:generate
 # Run migrations
 pnpm --filter @konteros/api db:migrate
 
-# Seed with demo data (admin@konteros.com / admin123, kasir@konteros.com / kasir123)
+# Seed demo data (admin@konteros.com / admin123, kasir@konteros.com / kasir123)
 pnpm --filter @konteros/api db:seed
 ```
 
@@ -51,13 +64,16 @@ pnpm --filter @konteros/api db:seed
 ```bash
 # Start both frontend and backend
 pnpm dev
+```
 
-# Or separately:
+Or separately:
+
+```bash
 # Terminal 1 - Backend
-pnpm --filter @konteros/api dev
+pnpm dev:api
 
 # Terminal 2 - Frontend
-pnpm --filter @konteros/web dev
+pnpm dev:web
 ```
 
 ## Access URLs
@@ -65,6 +81,8 @@ pnpm --filter @konteros/web dev
 - **Frontend**: http://localhost:5173
 - **Backend API**: http://localhost:3000
 - **Swagger Docs**: http://localhost:3000/docs
+- **Health**: http://localhost:3000/api/v1/health
+- **DB Health**: http://localhost:3000/api/v1/health/db
 
 ## Demo Credentials
 
@@ -73,56 +91,41 @@ pnpm --filter @konteros/web dev
 | Admin | admin@konteros.com | admin123 |
 | Cashier | kasir@konteros.com | kasir123 |
 
-## Default Outlet
+## Troubleshooting
 
-- **Outlet**: `default-outlet` (created by seed)
-- 7 categories: Pulsa, Paket Data, Listrik, PDAM, Game Voucher, Makanan, Minuman
-- 8 sample products (mix of digital and physical)
-
-## Testing Offline Mode
-
-1. Open POS at http://localhost:5173/pos
-2. Add items to cart, complete a transaction
-3. In DevTools → Application → IndexedDB → konteros-offline → outbox, verify transaction is stored
-4. Disconnect network (DevTools → Network → Offline)
-5. Make another transaction - should work offline
-5. Reconnect network - should auto-sync
+- **Login menampilkan "Terjadi kesalahan pada server..."**: pastikan backend jalan (`pnpm dev:api`) dan DB sehat (`/api/v1/health/db`). Cek log terminal API; bila gagal konek DB, pastikan `DATABASE_URL` cocok dengan user/password Postgres.
+- **Password DB tidak cocok setelah ganti `.env`**: jika Postgres dibuat via Docker dan volume lama memakai password lama, reset volume (menghapus data lokal) dengan konfirmasi dulu: `docker compose -f infra/docker-compose.yml down -v` lalu `up -d`, kemudian jalankan migrate + seed ulang.
+- **Proyek di folder OneDrive (Windows)**: sinkronisasi dapat mengunci file (`EBUSY`) dan membuat dev server crash. Pindahkan proyek ke folder lokal non-OneDrive (mis. `C:\dev\web_konter`) atau pause sync.
 
 ## Common Commands
 
 ```bash
-# Reset database
-pnpm --filter @konteros/api db:migrate reset --force
+# Reset database (menghapus data lokal)
+pnpm --filter @konteros/api exec prisma migrate reset --force
 pnpm --filter @konteros/api db:seed
 
 # View database in Prisma Studio
 pnpm --filter @konteros/api db:studio
 
-# Lint
-pnpm lint
-
-# Type check
+# Build check
 pnpm --filter @konteros/api build
 pnpm --filter @konteros/web build
+
+# Unit test API (Jest)
+pnpm test
 ```
+
+Unit test API saat ini mencakup alur transaksi: pengurangan stok dan pergerakan OUT, idempotensi `clientTxnId`, validasi shift terbuka, serta void transaksi yang mengembalikan stok dan mencatat pergerakan IN.
 
 ## Project Structure
 
 ```
 web_konter/
-├── apps/
-│   ├── api/          # NestJS 10 + Prisma + PostgreSQL
-│   └── web/          # React 18 + Vite + Tailwind + PWA
-├── packages/
-│   └── shared-types/ # Shared TypeScript types (future)
-├── infra/            # Docker, Nginx, scripts
-└── .github/workflows/# CI/CD
+  apps/
+    api/          # NestJS 10 + Prisma + PostgreSQL
+    web/          # React 18 + Vite + Tailwind + PWA
+  packages/
+    shared-types/ # Shared TypeScript types
+  infra/          # Docker, Nginx, scripts
+  .github/workflows/
 ```
-
-## Next Steps for Production
-
-1. Update `.env` with secure secrets
-2. Configure reverse proxy (Nginx + Let's Encrypt)
-3. Set up database backups (infra/scripts/backup.sh)
-4. Configure CI/CD (GitHub Actions)
-5. Set up monitoring/logging

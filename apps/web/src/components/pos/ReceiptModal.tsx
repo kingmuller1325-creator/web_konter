@@ -111,7 +111,7 @@ export function ReceiptModal({ isOpen, onClose, data, onPrint }: ReceiptModalPro
         )}
 
         {/* Print button */}
-        <div className="flex gap-2 pt-4 border-t border-gray-200">
+        <div className="flex gap-2 pt-4 border-t border-gray-200 no-print">
           <button
             onClick={onPrint}
             className="flex-1 btn-primary flex items-center justify-center gap-2"

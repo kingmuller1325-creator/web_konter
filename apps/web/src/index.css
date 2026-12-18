@@ -189,20 +189,21 @@
 
 /* Print styles for receipts */
 @media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #receipt-content, #receipt-content * {
+    visibility: visible !important;
+  }
+  #receipt-content {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    background: white;
+    padding: 8px;
+  }
   .no-print {
     display: none !important;
-  }
-  
-  .print-only {
-    display: block !important;
-  }
-  
-  body {
-    background: white !important;
-  }
-  
-  .card {
-    box-shadow: none !important;
-    border: 1px solid #ccc !important;
   }
 }

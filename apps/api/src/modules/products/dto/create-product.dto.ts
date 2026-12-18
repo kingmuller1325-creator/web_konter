@@ -48,6 +48,12 @@ export class CreateProductDto {
   @Min(0)
   minStock?: number = 5;
 
+  @ApiPropertyOptional({ example: 0, description: 'Stok awal (saat buat produk)' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  stockQty?: number = 0;
+
   @ApiPropertyOptional({ enum: ['digital', 'physical'] })
   @IsOptional()
   @IsBoolean()

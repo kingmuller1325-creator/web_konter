@@ -1,4 +1,4 @@
-import { IsString, MinLength, MaxLength, IsOptional, IsInt, Min } from 'class-validator';
+import { IsString, MinLength, MaxLength, IsOptional, IsInt, Min, IsBoolean } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateCategoryDto {
@@ -22,5 +22,6 @@ export class UpdateCategoryDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsBoolean()
   isActive?: boolean;
 }

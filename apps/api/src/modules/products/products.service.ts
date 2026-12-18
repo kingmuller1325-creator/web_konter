@@ -137,6 +137,21 @@ export class ProductsService {
       include: { category: { select: { id: true, name: true } } },
     });
 
+    // Stok awal tercatat sebagai pergerakan IN agar buku stok konsisten
+    if (!product.isDigital && product.stockQty > 0) {
+      await this.prisma.stockMovement.create({
+        data: {
+          outletId,
+          productId: product.id,
+          type: 'IN',
+          qty: product.stockQty,
+          refType: 'initial',
+          note: 'Stok awal produk',
+          createdBy,
+        },
+      });
+    }
+
     // Audit log
     await this.prisma.auditLog.create({
       data: {

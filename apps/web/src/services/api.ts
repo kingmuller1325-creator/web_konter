@@ -97,13 +97,17 @@ class ApiService {
         try {
           const data = await response.json();
           if (data?.error) {
+            const serverMessage = data.error.message || error.message;
             error = {
               code: data.error.code || error.code,
-              message: data.error.message || error.message,
-              details: data.error.details,
+              // For 5xx prefer a clear, actionable message (keeps backend code/details).
+              message: response.status >= 500 ? this.defaultMessageForStatus(response.status) : serverMessage,
+              details: data.error.details ?? serverMessage,
             };
           } else if (data?.message) {
-            error.message = Array.isArray(data.message) ? data.message.join(', ') : data.message;
+            const msg = Array.isArray(data.message) ? data.message.join(', ') : data.message;
+            error.message = response.status >= 500 ? this.defaultMessageForStatus(response.status) : msg;
+            if (response.status >= 500) error.details = msg;
           }
         } catch {
           // Keep default error
@@ -124,7 +128,10 @@ class ApiService {
     if (status === 401) return 'Sesi Anda telah berakhir. Silakan masuk kembali.';
     if (status === 403) return 'Anda tidak memiliki izin untuk tindakan ini.';
     if (status === 404) return 'Data tidak ditemukan.';
-    if (status >= 500) return 'Terjadi kesalahan pada server.';
+    if (status === 502 || status === 503 || status === 504) {
+      return 'Server API tidak dapat dijangkau. Pastikan backend sedang berjalan.';
+    }
+    if (status >= 500) return 'Terjadi kesalahan pada server. Pastikan backend dan database berjalan dengan benar.';
     return `Permintaan gagal (HTTP ${status}).`;
   }
 

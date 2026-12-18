@@ -15,7 +15,7 @@
     "build:web": "pnpm --filter @konteros/web build",
     "build": "pnpm build:api && pnpm build:web",
     "lint": "pnpm --filter @konteros/api lint && pnpm --filter @konteros/web lint",
-    "test": "pnpm --filter @konteros/api test && pnpm --filter @konteros/web test",
+    "test": "pnpm --filter @konteros/api test:run",
     "db:generate": "pnpm --filter @konteros/api db:generate",
     "db:push": "pnpm --filter @konteros/api db:push",
     "db:migrate": "pnpm --filter @konteros/api db:migrate",

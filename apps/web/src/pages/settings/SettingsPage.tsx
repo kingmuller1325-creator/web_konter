@@ -12,7 +12,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { TableSkeleton } from '../../components/ui/Skeleton';
-import { PaginatedResponse, Role, User } from '../../types';
+import { Role, User } from '../../types';
 import {
   FiUserPlus,
   FiUsers,
@@ -22,16 +22,35 @@ import {
   FiCheckCircle,
   FiXCircle,
   FiAlertCircle,
+  FiEdit,
+  FiRefreshCw,
+  FiSettings,
 } from '../../icons';
 
-const createUserSchema = z.object({
+const userSchema = z.object({
   name: z.string().min(2, 'Nama minimal 2 karakter'),
   email: z.string().email('Email tidak valid'),
-  password: z.string().min(6, 'Password minimal 6 karakter'),
+  password: z.string().optional(),
   role: z.enum(['ADMIN', 'CASHIER', 'TECHNICIAN']),
 });
 
-type CreateUserForm = z.infer<typeof createUserSchema>;
+type UserForm = z.infer<typeof userSchema>;
+
+const storeSettingsSchema = z.object({
+  receipt_header: z.string().max(100, 'Maksimal 100 karakter'),
+  receipt_subheader: z.string().max(100, 'Maksimal 100 karakter'),
+  receipt_footer: z.string().max(100, 'Maksimal 100 karakter'),
+  tax_rate: z.coerce.number().min(0, 'Tidak boleh negatif').max(100, 'Maksimal 100'),
+  low_stock_threshold: z.coerce.number().int('Harus bilangan bulat').min(0, 'Tidak boleh negatif'),
+  auto_print_receipt: z.boolean(),
+});
+
+type StoreSettingsForm = z.infer<typeof storeSettingsSchema>;
+
+const settingKeys = [
+  'receipt_header', 'receipt_subheader', 'receipt_footer',
+  'tax_rate', 'low_stock_threshold', 'auto_print_receipt',
+];
 
 const roleLabels: Record<Role, string> = {
   ADMIN: 'Admin',
@@ -45,12 +64,12 @@ const roleBadgeClass: Record<Role, string> = {
   TECHNICIAN: 'badge-warning',
 };
 
-async function fetchUsers() {
-  const res = await api.get<PaginatedResponse<User>>('/users?limit=100');
+async function fetchUsers(search: string) {
+  const res = await api.get<any>(`/users?limit=100${search ? `&search=${encodeURIComponent(search)}` : ''}`);
   if (!res.success) {
     throw new Error(res.error?.message || 'Gagal memuat data pengguna');
   }
-  return res.data?.data || [];
+  return (res.data as any)?.data || [];
 }
 
 export function SettingsPage() {
@@ -59,6 +78,9 @@ export function SettingsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<User | null>(null);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [userSearch, setUserSearch] = useState('');
+  const [activeTab, setActiveTab] = useState<'pengguna' | 'toko'>('pengguna');
 
   const isAdmin = user?.role === 'ADMIN';
 
@@ -68,9 +90,9 @@ export function SettingsPage() {
     isError,
     error,
   } = useQuery<User[]>({
-    queryKey: ['users'],
-    queryFn: fetchUsers,
-    enabled: isAdmin,
+    queryKey: ['users', userSearch],
+    queryFn: () => fetchUsers(userSearch),
+    enabled: isAdmin && activeTab === 'pengguna',
   });
 
   const {
@@ -78,8 +100,9 @@ export function SettingsPage() {
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<CreateUserForm>({
-    resolver: zodResolver(createUserSchema),
+    setError,
+  } = useForm<UserForm>({
+    resolver: zodResolver(userSchema),
     defaultValues: {
       name: '',
       email: '',
@@ -90,23 +113,73 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (isModalOpen) {
-      reset({ name: '', email: '', password: '', role: 'CASHIER' });
+      reset({
+        name: editingUser?.name || '',
+        email: editingUser?.email || '',
+        password: '',
+        role: editingUser?.role || 'CASHIER',
+      });
       setShowPassword(false);
     }
-  }, [isModalOpen, reset]);
+  }, [isModalOpen, editingUser, reset]);
+
+  const {
+    register: registerSettings,
+    handleSubmit: handleSubmitSettings,
+    reset: resetSettings,
+    formState: { errors: settingsErrors, isSubmitting: savingSettings },
+  } = useForm<StoreSettingsForm>({
+    resolver: zodResolver(storeSettingsSchema),
+    defaultValues: {
+      receipt_header: '', receipt_subheader: '', receipt_footer: '',
+      tax_rate: 0, low_stock_threshold: 5, auto_print_receipt: false,
+    },
+  });
+
+  const { data: storeSettings } = useQuery({
+    queryKey: ['settings'],
+    queryFn: async () => {
+      const res = await api.get<Record<string, any>>('/settings');
+      if (!res.success) throw new Error(res.error?.message || 'Gagal memuat pengaturan');
+      return res.data || {};
+    },
+    enabled: isAdmin && activeTab === 'toko',
+  });
+
+  useEffect(() => {
+    if (storeSettings) {
+      resetSettings({
+        receipt_header: String(storeSettings.receipt_header ?? ''),
+        receipt_subheader: String(storeSettings.receipt_subheader ?? ''),
+        receipt_footer: String(storeSettings.receipt_footer ?? ''),
+        tax_rate: Number(storeSettings.tax_rate ?? 0),
+        low_stock_threshold: Number(storeSettings.low_stock_threshold ?? 5),
+        auto_print_receipt: storeSettings.auto_print_receipt === true || storeSettings.auto_print_receipt === 'true',
+      });
+    }
+  }, [storeSettings, resetSettings]);
 
   const createMutation = useMutation({
-    mutationFn: async (values: CreateUserForm) => {
-      const res = await api.post<User>('/users', values);
+    mutationFn: async (values: UserForm) => {
+      const payload: any = {
+        name: values.name.trim(),
+        email: values.email.trim(),
+        role: values.role,
+      };
+      if (values.password?.trim()) payload.password = values.password.trim();
+      const res = editingUser
+        ? await api.put<User>(`/users/${editingUser.id}`, payload)
+        : await api.post<User>('/users', payload);
       if (!res.success) {
-        throw new Error(res.error?.message || 'Gagal membuat pengguna');
+        throw new Error(res.error?.message || 'Gagal menyimpan pengguna');
       }
       return res.data;
     },
-    onSuccess: (created) => {
+    onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
       setIsModalOpen(false);
-      toast.success(`Pengguna ${created?.name ?? ''} berhasil dibuat`);
+      setEditingUser(null);
+      toast.success(`Pengguna ${saved?.name ?? ''} berhasil ${editingUser ? 'diperbarui' : 'ditambahkan'}`);
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err));
@@ -150,8 +223,52 @@ export function SettingsPage() {
     },
   });
 
-  const onSubmit = (values: CreateUserForm) => {
+  const settingsMutation = useMutation({
+    mutationFn: async (values: StoreSettingsForm) => {
+      const res = await api.put('/settings', { settings: values });
+      if (!res.success) throw new Error(res.error?.message || 'Gagal menyimpan pengaturan');
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['settings'] });
+      toast.success('Pengaturan berhasil disimpan');
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err)),
+  });
+
+  const resetMutation = useMutation({
+    mutationFn: async () => {
+      const res = await api.put('/settings/reset', { keys: settingKeys });
+      if (!res.success) throw new Error(res.error?.message || 'Gagal mereset pengaturan');
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['settings'] });
+      resetSettings({
+        receipt_header: '', receipt_subheader: '', receipt_footer: '',
+        tax_rate: 0, low_stock_threshold: 5, auto_print_receipt: false,
+      });
+      toast.success('Pengaturan berhasil direset');
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err)),
+  });
+
+  const onSubmit = (values: UserForm) => {
+    if (!editingUser && (!values.password || values.password.trim().length < 6)) {
+      setError('password', { message: 'Password minimal 6 karakter' });
+      return;
+    }
     createMutation.mutate(values);
+  };
+
+  const openCreateUser = () => {
+    setEditingUser(null);
+    setIsModalOpen(true);
+  };
+
+  const openEditUser = (target: User) => {
+    setEditingUser(target);
+    setIsModalOpen(true);
   };
 
   if (!isAdmin) {
@@ -178,19 +295,41 @@ export function SettingsPage() {
           <h1 className="text-2xl font-bold text-gray-900">Pengaturan</h1>
           <p className="text-gray-600 mt-1">Kelola akun pengguna dan pengaturan toko</p>
         </div>
-        <Button onClick={() => setIsModalOpen(true)}>
-          <FiUserPlus className="w-4 h-4" />
-          Tambah Pengguna
-        </Button>
+        {activeTab === 'pengguna' && (
+          <Button onClick={openCreateUser}>
+            <FiUserPlus className="w-4 h-4" />
+            Tambah Pengguna
+          </Button>
+        )}
       </div>
 
-      <Card>
+      <div className="flex gap-2 border-b border-gray-200 overflow-x-auto">
+        <button type="button" onClick={() => setActiveTab('pengguna')}
+          className={`px-4 py-2 text-sm font-medium whitespace-nowrap border-b-2 -mb-px ${activeTab === 'pengguna' ? 'border-primary-600 text-primary-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+          Akses Pengguna
+        </button>
+        <button type="button" onClick={() => setActiveTab('toko')}
+          className={`flex items-center gap-2 px-4 py-2 text-sm font-medium whitespace-nowrap border-b-2 -mb-px ${activeTab === 'toko' ? 'border-primary-600 text-primary-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+          <FiSettings className="w-4 h-4" />
+          Pengaturan Toko
+        </button>
+      </div>
+
+      {activeTab === 'pengguna' && <Card>
         <div className="card-header flex items-center justify-between">
           <div className="flex items-center gap-2">
             <FiUsers className="w-5 h-5 text-gray-500" />
             <h2 className="text-lg font-semibold text-gray-900">Pengguna</h2>
           </div>
-          <span className="badge badge-gray">{users.length} akun</span>
+          <div className="flex items-center gap-3 flex-wrap">
+            <input
+              className="input md:w-56"
+              placeholder="Cari nama / email..."
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+            />
+            <span className="badge badge-gray">{users.length} akun</span>
+          </div>
         </div>
 
         <div className="card-body p-0">
@@ -246,6 +385,14 @@ export function SettingsPage() {
                         <td>
                           <div className="flex items-center justify-end gap-2">
                             <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openEditUser(item)}
+                              title="Ubah pengguna"
+                            >
+                              <FiEdit className="w-4 h-4" />
+                            </Button>
+                            <Button
                               variant="secondary"
                               size="sm"
                               disabled={isSelf || toggleMutation.isPending}
@@ -275,21 +422,55 @@ export function SettingsPage() {
             <div className="empty-state h-48">
               <p className="empty-state-title">Belum ada pengguna</p>
               <p className="empty-state-description">Tambahkan pengguna pertama Anda</p>
-              <Button className="mt-2" onClick={() => setIsModalOpen(true)}>
+              <Button className="mt-2" onClick={openCreateUser}>
                 <FiUserPlus className="w-4 h-4" />
                 Tambah Pengguna
               </Button>
             </div>
           )}
         </div>
-      </Card>
+      </Card>}
 
-      {/* Create user modal */}
+      {activeTab === 'toko' && (
+        <div className="space-y-6">
+          <Card className="p-6">
+            <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900">Pengaturan Struk & Toko</h2>
+                <p className="text-sm text-gray-500 mt-1">Pengaturan ini berlaku untuk seluruh transaksi di outlet Anda.</p>
+              </div>
+              <Button variant="secondary" size="sm" loading={resetMutation.isPending}
+                onClick={() => { if (confirm('Reset pengaturan ke nilai awal?')) resetMutation.mutate(); }}>
+                <FiRefreshCw className="w-4 h-4" />
+                Reset
+              </Button>
+            </div>
+            <form onSubmit={handleSubmitSettings((values) => settingsMutation.mutate(values))} className="space-y-4 max-w-2xl" noValidate>
+              <Input {...registerSettings('receipt_header')} label="Header Struk" placeholder="Nama toko" error={settingsErrors.receipt_header?.message} />
+              <Input {...registerSettings('receipt_subheader')} label="Subheader Struk" placeholder="Alamat / slogan" error={settingsErrors.receipt_subheader?.message} />
+              <Input {...registerSettings('receipt_footer')} label="Footer Struk" placeholder="Terima kasih..." error={settingsErrors.receipt_footer?.message} />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Input {...registerSettings('tax_rate')} label="Pajak (%)" type="number" min={0} max={100} step="0.1" error={settingsErrors.tax_rate?.message} />
+                <Input {...registerSettings('low_stock_threshold')} label="Ambang Stok Rendah" type="number" min={0} step={1} error={settingsErrors.low_stock_threshold?.message} />
+              </div>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" className="h-4 w-4" {...registerSettings('auto_print_receipt')} />
+                Cetak struk otomatis setelah transaksi
+              </label>
+              <div className="flex gap-2 pt-2">
+                <Button type="submit" loading={savingSettings || settingsMutation.isPending}>Simpan Pengaturan</Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+
+      {/* Create/edit user modal */}
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title="Tambah Pengguna"
-        description="Akun baru langsung dapat digunakan untuk masuk ke aplikasi."
+        title={editingUser ? 'Ubah Pengguna' : 'Tambah Pengguna'}
+        description={editingUser ? 'Perbarui data akun. Kosongkan password untuk tetap menggunakan password lama.' : 'Akun baru langsung dapat digunakan untuk masuk ke aplikasi.'}
       >
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
           <Input
@@ -311,9 +492,9 @@ export function SettingsPage() {
           />
           <Input
             {...register('password')}
-            label="Password"
+            label={editingUser ? 'Password Baru (opsional)' : 'Password'}
             type={showPassword ? 'text' : 'password'}
-            placeholder="Minimal 6 karakter"
+            placeholder={editingUser ? 'Kosongkan jika tidak diubah' : 'Minimal 6 karakter'}
             autoComplete="new-password"
             error={errors.password?.message}
             disabled={createMutation.isPending}

@@ -16,7 +16,17 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleInit() {
-    await this.$connect();
+    try {
+      await this.$connect();
+    } catch (error) {
+      const dbUrl = process.env.DATABASE_URL || '';
+      const safeTarget = dbUrl.replace(/:\/\/([^@]+)@/, '://***@'); // hide credentials
+      this.logger.error(
+        `Gagal konek ke database. Pastikan PostgreSQL berjalan dan DATABASE_URL benar. Target: ${safeTarget || '(DATABASE_URL kosong)'}`,
+      );
+      this.logger.error(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
     this.logger.log('Database connected');
 
     // Log queries in development
